@@ -87,9 +87,12 @@ Shared PHP functions live in `config/`, `includes/` and `services/`. SQL files l
 
 ## Apply database migrations
 
-Start new databases with `database/schema.sql`. There are currently no migration files. When numbered SQL migrations appear in `database/migrations/`, apply pending ones in numeric order using a MariaDB administrator account. Apply each file once per database and record the applied filenames. Back up an existing database before applying migrations and use the demo database name when updating a seeded demo.
+A new import of `database/schema.sql` already includes the latest schema. For an existing database, back it up and apply the pending files once, in order, using a MariaDB administrator. If you already applied 001 and 002, run only 003. Substitute the intended database name if it differs.
 
 ```sh
-# Example future migration; replace the filename with the actual migration.
-mariadb -u root -p oss_phase1 < database/migrations/001_module_description.sql
+mariadb -u root -p oss_phase1 < database/migrations/001_assignment_pull_request.sql
+mariadb -u root -p oss_phase1 < database/migrations/002_github_history.sql
+mariadb -u root -p oss_phase1 < database/migrations/003_github_issue_assignees.sql
 ```
+
+The migrations preserve existing rows. After 003, manually sync each live repository to load GitHub assignees. Imported issues await an assignee snapshot before they can be claimed. For the complete offline presentation dataset, use a new demo database and load the current schema and seed.

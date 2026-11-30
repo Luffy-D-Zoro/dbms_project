@@ -5,13 +5,19 @@ $repo = accessible_repository(input_id($_GET, 'id'), $viewer['user_id']);
 $canManage = !$repo['is_demo'] && !$viewer['is_demo'] && $repo['github_repo_id']
     && has_org_permission($viewer['user_id'], $repo['org_id'], 'REPO_CREATE');
 $issues = db_all(
-    "SELECT i.issue_id, i.github_number, i.title, i.status,
-        EXISTS (SELECT 1 FROM assignments a WHERE a.issue_id = i.issue_id AND a.status = 'ASSIGNED') AS assigned
-     FROM issues i WHERE i.repo_id = ? ORDER BY i.status = 'OPEN' DESC, i.github_number DESC, i.issue_id DESC",
+    "SELECT i.issue_id, i.github_number, i.title, i.status, local_user.username AS local_assignee,
+        (i.github_issue_id IS NOT NULL AND i.github_assignees_synced = 0) AS awaits_assignee_sync,
+        (SELECT GROUP_CONCAT(ga.github_login ORDER BY ga.github_login SEPARATOR ', ')
+         FROM issue_github_assignees ga WHERE ga.issue_id = i.issue_id) AS github_assignees
+     FROM issues i LEFT JOIN assignments a ON a.issue_id = i.issue_id AND a.status = 'ASSIGNED'
+     LEFT JOIN users local_user ON local_user.user_id = a.user_id
+     WHERE i.repo_id = ? ORDER BY i.status = 'OPEN' DESC, i.github_number DESC, i.issue_id DESC",
     [$repo['repo_id']]
 );
+$canDemoMerge = $repo['is_demo'] && $viewer['is_demo'] && app_config()['demo_enabled']
+    && has_org_permission($viewer['user_id'], $repo['org_id'], 'REPO_CREATE');
 $pulls = db_all(
-    'SELECT github_number, title, github_author_login, status FROM pull_requests
+    'SELECT pr_id, github_number, title, github_author_login, status FROM pull_requests
      WHERE repo_id = ? ORDER BY github_number DESC, pr_id DESC',
     [$repo['repo_id']]
 );
@@ -34,19 +40,41 @@ page_header($repo['github_full_name'] ?? $repo['name'], $viewer);
         <button>Sync from GitHub</button>
     </form>
 <?php elseif ($canManage): ?>
-    <p><a href="/modules/users/">Connect GitHub</a> to synchronize as a verified owner.</p>
+    <p><a href="/modules/users/"><?= $viewer['github_user_id'] ? 'Reconnect GitHub' : 'Connect GitHub' ?></a> to sync this repository.</p>
 <?php endif; ?>
 
+<?php if ($canDemoMerge): ?>
+    <form method="post" action="sync.php">
+        <?= csrf_field() ?><input type="hidden" name="repo_id" value="<?= e($repo['repo_id']) ?>">
+        <button name="demo_merge" value="1">Simulate merge of linked demo PR</button>
+    </form>
+<?php endif; ?>
+
+<p><a href="/modules/reviews/?repo=<?= e($repo['repo_id']) ?>">Branches and recent commits</a>
+    · <a href="/modules/discussions/?repo=<?= e($repo['repo_id']) ?>">Repository discussions</a></p>
 <h2>Issues</h2>
+<p><a href="issues.php?repo=<?= e($repo['repo_id']) ?>">Filter issues by availability</a></p>
 <?php if (!$issues): ?><p>No issues recorded.</p><?php endif; ?>
 <?php if ($issues): ?>
 <div class="table-scroll"><table>
-    <thead><tr><th>Issue</th><th>GitHub status</th><th>Local assignment</th></tr></thead>
+    <thead><tr><th>Issue</th><th>GitHub status</th><th>Availability</th><th>GitHub assignees</th><th>Local assignee</th></tr></thead>
     <tbody><?php foreach ($issues as $issue): ?>
+        <?php
+        $availability = 'In progress';
+        if ($issue['status'] === 'CLOSED') {
+            $availability = 'Closed';
+        } elseif ($issue['local_assignee'] !== null || $issue['github_assignees'] !== null) {
+            $availability = 'Assigned';
+        } elseif ($issue['status'] === 'OPEN') {
+            $availability = $issue['awaits_assignee_sync'] ? 'Awaiting GitHub sync' : 'Available';
+        }
+        ?>
         <tr>
             <td><a href="issue.php?id=<?= e($issue['issue_id']) ?>"><?= $issue['github_number'] ? '#' . e($issue['github_number']) . ' ' : '' ?><?= e($issue['title']) ?></a></td>
             <td><?= e(ucfirst(strtolower($issue['status']))) ?></td>
-            <td><?= $issue['assigned'] ? 'Assigned' : ($issue['status'] === 'OPEN' ? 'Available' : 'Unavailable') ?></td>
+            <td><?= e($availability) ?></td>
+            <td><?= e($issue['github_assignees'] ?? ($issue['awaits_assignee_sync'] ? 'Awaiting sync' : '—')) ?></td>
+            <td><?= e($issue['local_assignee'] ?? '—') ?></td>
         </tr>
     <?php endforeach; ?></tbody>
 </table></div>
@@ -59,9 +87,7 @@ page_header($repo['github_full_name'] ?? $repo['name'], $viewer);
     <thead><tr><th>Pull request</th><th>Author</th><th>Status</th></tr></thead>
     <tbody><?php foreach ($pulls as $pull): ?>
         <tr>
-            <td><?php if ($repo['github_repo_id'] && $pull['github_number']): ?>
-                <a href="https://github.com/<?= e($repo['github_full_name']) ?>/pull/<?= e($pull['github_number']) ?>">#<?= e($pull['github_number']) ?> <?= e($pull['title']) ?></a>
-            <?php else: ?><?= e($pull['title']) ?><?php endif; ?></td>
+            <td><a href="/modules/reviews/?pr=<?= e($pull['pr_id']) ?>"><?= e($pull['title']) ?></a></td>
             <td><?= e($pull['github_author_login'] ?? '—') ?></td>
             <td><?= e(ucfirst(strtolower($pull['status']))) ?></td>
         </tr>

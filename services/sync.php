@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/assignments.php';
+require_once __DIR__ . '/reviews_sync.php';
 
 function github_date(mixed $value): ?string
 {
@@ -33,6 +35,34 @@ function github_item_fields(array $item): array
     ];
 }
 
+// The parent issue is already locked by the snapshot transaction.
+function save_github_issue_assignees(int $issueId, array $issue): void
+{
+    if (!array_key_exists('assignees', $issue)) {
+        return;
+    }
+    if (!is_array($issue['assignees']) || !array_is_list($issue['assignees'])) {
+        throw new RuntimeException('GitHub returned an invalid issue assignee list.');
+    }
+
+    $assignees = [];
+    foreach ($issue['assignees'] as $assignee) {
+        $id = github_id($assignee['id'] ?? null);
+        $login = $assignee['login'] ?? null;
+        if (!$id || !is_string($login) || $login === '' || strlen($login) > 100) {
+            throw new RuntimeException('GitHub returned an invalid issue assignee.');
+        }
+        $assignees[$id] = $login;
+    }
+
+    db_run('DELETE FROM issue_github_assignees WHERE issue_id = ?', [$issueId]);
+    foreach ($assignees as $id => $login) {
+        db_run('INSERT INTO issue_github_assignees (issue_id, github_user_id, github_login) VALUES (?, ?, ?)',
+            [$issueId, $id, $login]);
+    }
+    db_run('UPDATE issues SET github_assignees_synced = 1 WHERE issue_id = ?', [$issueId]);
+}
+
 function save_github_issue(int $repoId, array $issue): void
 {
     $fields = github_item_fields($issue);
@@ -47,16 +77,20 @@ function save_github_issue(int $repoId, array $issue): void
         if ((string) $existing['github_issue_id'] !== $fields['id'] || $existing['github_number'] !== $fields['number']) {
             throw new RuntimeException('A GitHub issue identity conflicts with the local database. Sync was rolled back.');
         }
-        if ($existing['github_updated_at'] <= $fields['updated']) {
-            db_run('UPDATE issues SET title = ?, body = ?, status = ?, github_author_id = ?, github_author_login = ?,
-                    created_at = ?, closed_at = ?, github_updated_at = ? WHERE issue_id = ?',
-                [...$values, $existing['issue_id']]);
+        if ($existing['github_updated_at'] > $fields['updated']) {
+            return;
         }
+        $issueId = $existing['issue_id'];
+        db_run('UPDATE issues SET title = ?, body = ?, status = ?, github_author_id = ?, github_author_login = ?,
+                created_at = ?, closed_at = ?, github_updated_at = ? WHERE issue_id = ?',
+            [...$values, $issueId]);
     } else {
         db_run('INSERT INTO issues (title, body, status, github_author_id, github_author_login, created_at,
                 closed_at, github_updated_at, repo_id, github_issue_id, github_number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [...$values, $repoId, $fields['id'], $fields['number']]);
+        $issueId = db()->insert_id;
     }
+    save_github_issue_assignees($issueId, $issue);
 }
 
 function save_github_pull(int $repoId, array $pull): void
@@ -114,6 +148,7 @@ function save_github_snapshot(int $repoId, array $remote, array $issues, array $
         foreach ($pulls['items'] as $pull) {
             save_github_pull($repoId, $pull);
         }
+        $completed = complete_merged_assignments($repoId);
         db_run('UPDATE repositories SET github_owner_id = ?, github_full_name = ?, name = ?, url = ?,
                 description = ?, default_branch = ?, last_synced_at = UTC_TIMESTAMP(), sync_limited = ? WHERE repo_id = ?',
             [$remote['owner_id'], $remote['full_name'], $remote['name'], $remote['url'], $remote['description'],
@@ -123,7 +158,7 @@ function save_github_snapshot(int $repoId, array $remote, array $issues, array $
         db()->rollback();
         throw $error;
     }
-    return ['issue_count' => $issueCount, 'pull_count' => count($pulls['items']), 'limited' => $limited];
+    return ['issue_count' => $issueCount, 'pull_count' => count($pulls['items']), 'limited' => $limited, 'completed' => $completed];
 }
 
 function synchronize_repository(array $repo, array $viewer): array
@@ -138,7 +173,7 @@ function synchronize_repository(array $repo, array $viewer): array
     $path = '/repos/' . $remote['full_name'];
     $token = $_SESSION['github_token'];
     if ($remote['issues_enabled']) {
-    $issues = github_recent($path . '/issues', $token);
+        $issues = github_recent($path . '/issues', $token);
     } else {
         $issues = [
             'items' => [],
@@ -146,5 +181,38 @@ function synchronize_repository(array $repo, array $viewer): array
         ];
     }
     $pulls = github_recent($path . '/pulls', $token);
-    return save_github_snapshot($repo['repo_id'], $remote, $issues, $pulls);
+    $summary = save_github_snapshot($repo['repo_id'], $remote, $issues, $pulls);
+    // Save core work first. History can be unavailable while issues and PRs are usable.
+    try {
+        $summary['history_limited'] = synchronize_github_history($repo['repo_id'], $path, $remote['default_branch'], $token);
+    } catch (mysqli_sql_exception $error) {
+        throw $error;
+    } catch (RuntimeException $error) {
+        $summary['history_error'] = $error->getMessage();
+    }
+    return $summary;
+}
+
+// Advance one known fictional PR for the offline presentation.
+function synchronize_demo_merge(int $repoId): int
+{
+    db()->begin_transaction();
+    try {
+        $demoRepo = db_one('SELECT is_demo FROM repositories WHERE repo_id = ? FOR UPDATE', [$repoId]);
+        if (!$demoRepo || !$demoRepo['is_demo'] || !app_config()['demo_enabled']) {
+            throw new RuntimeException('The demo action requires an offline repository.');
+        }
+        db_run(
+            "UPDATE pull_requests SET status = 'MERGED', merged_at = UTC_TIMESTAMP()
+             WHERE repo_id = ? AND github_number = 101 AND status = 'OPEN'
+               AND EXISTS (SELECT 1 FROM assignments a WHERE a.linked_pr_id = pull_requests.pr_id AND a.status = 'ASSIGNED')",
+            [$repoId]
+        );
+        $completed = complete_merged_assignments($repoId);
+        db()->commit();
+        return $completed;
+    } catch (Throwable $error) {
+        db()->rollback();
+        throw $error;
+    }
 }

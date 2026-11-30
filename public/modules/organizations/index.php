@@ -24,7 +24,8 @@ page_header('Organizations', $viewer);
         <tr>
             <td><a href="/modules/projects/?org=<?= e($org['org_id']) ?>"><?= e($org['name']) ?></a></td>
             <td><?= e($org['description']) ?></td>
-            <td><?= e($org['role'] ?? 'Public visitor') ?></td>
+            <td><?= e($org['role'] ?? 'Public visitor') ?>
+                <?php if ($org['role']): ?><br><a href="view.php?id=<?= e($org['org_id']) ?>">Members and teams</a><?php endif; ?></td>
         </tr>
     <?php endforeach; ?></tbody>
 </table></div>
