@@ -151,6 +151,7 @@ CREATE TABLE IF NOT EXISTS issues (
     github_author_id BIGINT UNSIGNED,
     github_author_login VARCHAR(100),
     github_updated_at DATETIME,
+    github_assignees_synced BOOLEAN NOT NULL DEFAULT FALSE,
     UNIQUE KEY uq_repo_issue_number (repo_id, github_number),
     UNIQUE KEY uq_repo_github_issue (repo_id, github_issue_id),
     title VARCHAR(512) NOT NULL,
@@ -162,6 +163,14 @@ CREATE TABLE IF NOT EXISTS issues (
     CONSTRAINT fk_iss_repo FOREIGN KEY (repo_id) REFERENCES repositories(repo_id) ON DELETE CASCADE,
     CONSTRAINT fk_iss_mile FOREIGN KEY (milestone_id) REFERENCES milestones(milestone_id) ON DELETE SET NULL,
     CONSTRAINT fk_iss_rep FOREIGN KEY (reporter_id) REFERENCES users(user_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS issue_github_assignees (
+    issue_id INT NOT NULL,
+    github_user_id BIGINT UNSIGNED NOT NULL,
+    github_login VARCHAR(100) NOT NULL,
+    PRIMARY KEY (issue_id, github_user_id),
+    CONSTRAINT fk_iga_issue FOREIGN KEY (issue_id) REFERENCES issues(issue_id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS labels (
@@ -185,45 +194,13 @@ CREATE TABLE IF NOT EXISTS issue_labels (
 CREATE TABLE IF NOT EXISTS branches (
     branch_id INT AUTO_INCREMENT PRIMARY KEY,
     repo_id INT NOT NULL,
-    name VARCHAR(100) NOT NULL,
-    created_by INT NOT NULL,
+    name VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    created_by INT NULL,
     is_protected BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP NULL DEFAULT NULL,
     UNIQUE KEY uq_repo_branch (repo_id, name),
     CONSTRAINT fk_br_repo FOREIGN KEY (repo_id) REFERENCES repositories(repo_id) ON DELETE CASCADE,
     CONSTRAINT fk_br_user FOREIGN KEY (created_by) REFERENCES users(user_id) ON DELETE RESTRICT
-) ENGINE=InnoDB;
-
-CREATE TABLE IF NOT EXISTS assignments (
-    assignment_id INT AUTO_INCREMENT PRIMARY KEY,
-    issue_id INT NOT NULL,
-    user_id INT NOT NULL,
-    assigned_by INT NOT NULL,
-    status ENUM('ASSIGNED', 'COMPLETED', 'UNASSIGNED') DEFAULT 'ASSIGNED',
-    assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    due_date DATE NULL,
-    KEY idx_assignment_issue_status (issue_id, status),
-    CONSTRAINT fk_asg_issue FOREIGN KEY (issue_id) REFERENCES issues(issue_id) ON DELETE CASCADE,
-    CONSTRAINT fk_asg_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
-    CONSTRAINT fk_asg_by FOREIGN KEY (assigned_by) REFERENCES users(user_id) ON DELETE RESTRICT
-) ENGINE=InnoDB;
-
--- Pending and rejected requests have no assignment. Approval creates one.
-CREATE TABLE IF NOT EXISTS assignment_requests (
-    request_id INT AUTO_INCREMENT PRIMARY KEY,
-    issue_id INT NOT NULL,
-    user_id INT NOT NULL,
-    status ENUM('PENDING', 'APPROVED', 'REJECTED') NOT NULL DEFAULT 'PENDING',
-    requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    reviewed_by INT NULL,
-    reviewed_at DATETIME NULL,
-    assignment_id INT NULL UNIQUE,
-    UNIQUE KEY uq_issue_requester (issue_id, user_id),
-    KEY idx_issue_request_status (issue_id, status),
-    CONSTRAINT fk_req_issue FOREIGN KEY (issue_id) REFERENCES issues(issue_id) ON DELETE CASCADE,
-    CONSTRAINT fk_req_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
-    CONSTRAINT fk_req_reviewer FOREIGN KEY (reviewed_by) REFERENCES users(user_id) ON DELETE RESTRICT,
-    CONSTRAINT fk_req_assignment FOREIGN KEY (assignment_id) REFERENCES assignments(assignment_id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS pull_requests (
@@ -246,10 +223,47 @@ CREATE TABLE IF NOT EXISTS pull_requests (
     status ENUM('OPEN', 'APPROVED', 'MERGED', 'CLOSED') DEFAULT 'OPEN',
     created_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP,
     merged_at DATETIME NULL,
+    reviews_synced_at DATETIME NULL,
+    reviews_limited BOOLEAN NOT NULL DEFAULT FALSE,
     CONSTRAINT fk_pr_repo FOREIGN KEY (repo_id) REFERENCES repositories(repo_id) ON DELETE CASCADE,
     CONSTRAINT fk_pr_author FOREIGN KEY (author_id) REFERENCES users(user_id) ON DELETE RESTRICT,
     CONSTRAINT fk_pr_src FOREIGN KEY (source_branch_id) REFERENCES branches(branch_id) ON DELETE RESTRICT,
     CONSTRAINT fk_pr_tgt FOREIGN KEY (target_branch_id) REFERENCES branches(branch_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS assignments (
+    assignment_id INT AUTO_INCREMENT PRIMARY KEY,
+    issue_id INT NOT NULL,
+    user_id INT NOT NULL,
+    assigned_by INT NOT NULL,
+    status ENUM('ASSIGNED', 'COMPLETED', 'UNASSIGNED') DEFAULT 'ASSIGNED',
+    assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    due_date DATE NULL,
+    linked_pr_id INT NULL,
+    CONSTRAINT uq_assignment_pr UNIQUE (linked_pr_id),
+    CONSTRAINT fk_asg_pull FOREIGN KEY (linked_pr_id) REFERENCES pull_requests(pr_id) ON DELETE SET NULL,
+    KEY idx_assignment_issue_status (issue_id, status),
+    CONSTRAINT fk_asg_issue FOREIGN KEY (issue_id) REFERENCES issues(issue_id) ON DELETE CASCADE,
+    CONSTRAINT fk_asg_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
+    CONSTRAINT fk_asg_by FOREIGN KEY (assigned_by) REFERENCES users(user_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+-- Pending and rejected requests have no assignment. Approval creates one.
+CREATE TABLE IF NOT EXISTS assignment_requests (
+    request_id INT AUTO_INCREMENT PRIMARY KEY,
+    issue_id INT NOT NULL,
+    user_id INT NOT NULL,
+    status ENUM('PENDING', 'APPROVED', 'REJECTED') NOT NULL DEFAULT 'PENDING',
+    requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_by INT NULL,
+    reviewed_at DATETIME NULL,
+    assignment_id INT NULL UNIQUE,
+    UNIQUE KEY uq_issue_requester (issue_id, user_id),
+    KEY idx_issue_request_status (issue_id, status),
+    CONSTRAINT fk_req_issue FOREIGN KEY (issue_id) REFERENCES issues(issue_id) ON DELETE CASCADE,
+    CONSTRAINT fk_req_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
+    CONSTRAINT fk_req_reviewer FOREIGN KEY (reviewed_by) REFERENCES users(user_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_req_assignment FOREIGN KEY (assignment_id) REFERENCES assignments(assignment_id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS pr_issue_relations (
@@ -280,10 +294,13 @@ CREATE TABLE IF NOT EXISTS commits (
     commit_id INT AUTO_INCREMENT PRIMARY KEY,
     branch_id INT NOT NULL,
     pr_id INT NULL,
-    author_id INT NOT NULL,
-    commit_hash VARCHAR(40) NOT NULL UNIQUE,
-    message VARCHAR(255) NOT NULL,
-    committed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    author_id INT NULL,
+    commit_hash VARCHAR(40) NOT NULL,
+    message MEDIUMTEXT NOT NULL,
+    committed_at TIMESTAMP NULL DEFAULT NULL,
+    github_author_login VARCHAR(100) NULL,
+    author_name VARCHAR(255) NULL,
+    UNIQUE KEY uq_branch_commit (branch_id, commit_hash),
     CONSTRAINT fk_com_branch FOREIGN KEY (branch_id) REFERENCES branches(branch_id) ON DELETE CASCADE,
     CONSTRAINT fk_com_pr FOREIGN KEY (pr_id) REFERENCES pull_requests(pr_id) ON DELETE SET NULL,
     CONSTRAINT fk_com_author FOREIGN KEY (author_id) REFERENCES users(user_id) ON DELETE RESTRICT
@@ -292,10 +309,14 @@ CREATE TABLE IF NOT EXISTS commits (
 CREATE TABLE IF NOT EXISTS reviews (
     review_id INT AUTO_INCREMENT PRIMARY KEY,
     pr_id INT NOT NULL,
-    reviewer_id INT NOT NULL,
-    state ENUM('COMMENTED', 'CHANGES_REQUESTED', 'APPROVED') NOT NULL,
-    body TEXT,
-    submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    reviewer_id INT NULL,
+    state ENUM('COMMENTED', 'CHANGES_REQUESTED', 'APPROVED', 'DISMISSED', 'PENDING') NOT NULL,
+    body MEDIUMTEXT,
+    submitted_at TIMESTAMP NULL DEFAULT NULL,
+    github_review_id BIGINT UNSIGNED NULL,
+    github_reviewer_id BIGINT UNSIGNED NULL,
+    github_reviewer_login VARCHAR(100) NULL,
+    UNIQUE KEY uq_pr_github_review (pr_id, github_review_id),
     CONSTRAINT fk_rev_pr FOREIGN KEY (pr_id) REFERENCES pull_requests(pr_id) ON DELETE CASCADE,
     CONSTRAINT fk_rev_user FOREIGN KEY (reviewer_id) REFERENCES users(user_id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
@@ -315,10 +336,12 @@ CREATE TABLE IF NOT EXISTS review_comments (
     review_comment_id INT AUTO_INCREMENT PRIMARY KEY,
     review_id INT NOT NULL,
     commit_id INT NULL,
-    file_path VARCHAR(255) NOT NULL,
-    line_number INT NOT NULL,
-    comment_text TEXT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    file_path VARCHAR(1024) NOT NULL,
+    line_number INT NULL,
+    comment_text MEDIUMTEXT NOT NULL,
+    created_at TIMESTAMP NULL DEFAULT NULL,
+    github_comment_id BIGINT UNSIGNED NULL UNIQUE,
+    github_author_login VARCHAR(100) NULL,
     CONSTRAINT fk_rc_rev FOREIGN KEY (review_id) REFERENCES reviews(review_id) ON DELETE CASCADE,
     CONSTRAINT fk_rc_com FOREIGN KEY (commit_id) REFERENCES commits(commit_id) ON DELETE SET NULL
 ) ENGINE=InnoDB;

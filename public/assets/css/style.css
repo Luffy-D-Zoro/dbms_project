@@ -1,9 +1,11 @@
 * { box-sizing: border-box; }
 body { margin: 0; color: #20262a; background: #fbfbfc; font: 1rem/1.5 system-ui, sans-serif; }
-.wrap { width: min(100% - 2rem, 68rem); margin: auto; }
+.wrap { width: 94%; max-width: 72rem; margin: auto; }
 header { background: #edf0f2; border-bottom: 1px solid #cbd1d6; padding: 1rem 0; }
 .site-name { font-size: 1.2rem; font-weight: bold; color: inherit; }
-nav { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; margin-top: .6rem; }
+nav { margin-top: .6rem; }
+nav a { display: inline-block; margin: .25rem .75rem .25rem 0; }
+nav form { display: inline-block; }
 main { padding-bottom: 2rem; }
 h1, h2 { line-height: 1.2; }
 h2 { margin-top: 1.8rem; }
@@ -18,7 +20,8 @@ button:hover { background: #dae3eb; }
 table { border-collapse: collapse; width: 100%; background: white; }
 th, td { text-align: left; vertical-align: top; border: 1px solid #cbd1d6; padding: .45rem .65rem; }
 th { background: #edf0f2; }
-.table-scroll { overflow-x: auto; }
+.table-scroll { overflow-x: auto; margin: .75rem 0 1.25rem; }
+td select { max-width: 18rem; }
 .notice { background: #edf0f2; border-left: 3px solid #597389; padding: .55rem .8rem; }
 .error { color: #8b211a; }
 .issue-body { white-space: pre-wrap; overflow-wrap: anywhere; }
