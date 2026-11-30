@@ -18,6 +18,7 @@ if (is_post()) {
         && is_string($password) && strlen($password) <= 72 && !str_contains($password, "\0")
         && password_verify($password, $user['password_hash'])) {
         start_login($user['user_id']);
+        log_activity($user['user_id'], 'USER_LOGIN', 'USER', $user['user_id'], 'Logged in with email');
         redirect('/dashboard.php');
     }
     $error = 'Invalid email or password.';
