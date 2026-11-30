@@ -13,6 +13,8 @@ try {
     if ($summary['limited']) {
         $message .= ' GitHub has additional pages beyond the sync limit.';
     }
+    log_activity($viewer['user_id'], 'REPO_SYNCED', 'REPO', $repo['repo_id'], $message);
+    notify_watchers('REPO', $repo['repo_id'], $viewer['user_id'], 'REPO_SYNCED', $repo['name'] . ': ' . $message);
     flash($message);
 } catch (mysqli_sql_exception $error) {
     throw $error;

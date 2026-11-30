@@ -25,8 +25,10 @@ if (is_post()) {
                 [$project['project_id'], $repo['name'], $repo['url'], $repo['default_branch'], $repo['id'],
                     $repo['owner_id'], $repo['full_name'], $repo['description']]
             );
+            $newRepoId = db()->insert_id;
+            log_activity($viewer['user_id'], 'REPO_IMPORTED', 'REPO', $newRepoId, 'Imported ' . $repo['full_name']);
             flash('Repository ownership verified and metadata imported. Use Sync from GitHub to load issues and pull requests.');
-            redirect('/modules/repositories/view.php?id=' . db()->insert_id);
+            redirect('/modules/repositories/view.php?id=' . $newRepoId);
         } catch (mysqli_sql_exception $problem) {
             if ($problem->getCode() !== 1062) {
                 throw $problem;

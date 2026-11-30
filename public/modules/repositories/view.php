@@ -17,7 +17,8 @@ $pulls = db_all(
 );
 page_header($repo['github_full_name'] ?? $repo['name'], $viewer);
 ?>
-<p>Project <a href="/modules/projects/view.php?id=<?= e($repo['project_id']) ?>"><?= e($repo['project_name']) ?></a></p>
+<p>Project <a href="/modules/projects/view.php?id=<?= e($repo['project_id']) ?>"><?= e($repo['project_name']) ?></a>
+    · <a href="/modules/discussions/?repo=<?= e($repo['repo_id']) ?>">Discussions</a></p>
 <?php if ($repo['description']): ?><p><?= e($repo['description']) ?></p><?php endif; ?>
 <?php if ($repo['is_demo']): ?>
     <p class="notice">Offline demo repository · Fictional issues and pull requests</p>
