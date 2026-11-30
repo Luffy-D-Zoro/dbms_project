@@ -5,6 +5,9 @@
         <a href="/modules/projects/">Projects</a>
         <a href="/modules/repositories/">Repositories</a>
         <a href="/modules/assignments/">Assignments</a>
+        <a href="/modules/discussions/">Discussions</a>
+        <?php $unreadNotifications = unread_notification_count($viewer['user_id']); ?>
+        <a href="/modules/discussions/notifications.php">Notifications<?= $unreadNotifications ? ' (' . e($unreadNotifications) . ')' : '' ?></a>
         <a href="/modules/users/">My account</a>
         <form action="/logout.php" method="post"><?= csrf_field() ?><button>Log out</button></form>
     <?php else: ?>

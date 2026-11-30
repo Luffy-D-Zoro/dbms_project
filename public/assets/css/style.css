@@ -22,3 +22,7 @@ th { background: #edf0f2; }
 .notice { background: #edf0f2; border-left: 3px solid #597389; padding: .55rem .8rem; }
 .error { color: #8b211a; }
 .issue-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.thread { list-style: none; padding-left: 1.2rem; border-left: 2px solid #cbd1d6; }
+.thread > li { margin: .8rem 0; }
+.comment-meta { margin: 0 0 .2rem; color: #4a555e; font-size: .9rem; }
+.inline-form { display: inline-block; margin: .6rem .4rem .6rem 0; }

@@ -21,6 +21,7 @@ if (is_post()) {
         try {
             db_run('INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)',
                 [$username, $email, password_hash($password, PASSWORD_DEFAULT)]);
+            log_activity(db()->insert_id, 'USER_REGISTERED', 'USER', db()->insert_id, 'Registered as ' . $username);
             flash('Account created. Log in with your email and password.');
             redirect('/login.php');
         } catch (mysqli_sql_exception $errorInfo) {

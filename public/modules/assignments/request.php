@@ -10,6 +10,9 @@ if (!can_request_assignment($viewer, $data['repository'])) {
 }
 try {
     submit_assignment_request($issueId, $viewer['user_id']);
+    log_activity($viewer['user_id'], 'ASSIGNMENT_REQUESTED', 'ISSUE', $issueId, 'Requested "' . $data['issue']['title'] . '"');
+    notify_org_permission($data['repository']['org_id'], 'ISSUE_ASSIGN', $viewer['user_id'], 'ASSIGNMENT_REQUESTED',
+        $viewer['username'] . ' requested "' . $data['issue']['title'] . '"', 'ISSUE', $issueId);
     flash('Assignment requested. A maintainer can review it.');
 } catch (DomainException $error) {
     flash($error->getMessage());

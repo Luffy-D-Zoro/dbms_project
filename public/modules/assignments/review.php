@@ -19,8 +19,22 @@ if (!in_array($decision, ['APPROVED', 'REJECTED'], true) || !valid_deadline($dea
     flash('Choose a decision and, when approving, use today or a future date for the deadline (UTC).');
     redirect('/modules/assignments/');
 }
+// Requests that are still pending now; approval also rejects the other pending requests for this issue.
+$pendingUsers = array_column(db_all("SELECT user_id FROM assignment_requests WHERE issue_id = ? AND status = 'PENDING'",
+    [$request['issue_id']]), 'user_id');
 try {
     review_assignment_request($requestId, $request['issue_id'], $viewer['user_id'], $decision, $deadline ?: null);
+    $issueTitle = $data['issue']['title'];
+    $requester = db_one('SELECT user_id FROM assignment_requests WHERE request_id = ?', [$requestId])['user_id'];
+    foreach ($pendingUsers as $pendingUser) {
+        $approved = $pendingUser === $requester && $decision === 'APPROVED';
+        if ($pendingUser === $requester || $decision === 'APPROVED') {
+            notify_user($pendingUser, $approved ? 'ASSIGNMENT_APPROVED' : 'ASSIGNMENT_REJECTED',
+                'Your request for "' . $issueTitle . '" was ' . ($approved ? 'approved' : 'rejected'), 'ISSUE', $request['issue_id']);
+        }
+    }
+    log_activity($viewer['user_id'], 'ASSIGNMENT_' . $decision, 'ISSUE', $request['issue_id'],
+        ucfirst(strtolower($decision)) . ' a request for "' . $issueTitle . '"');
     flash($decision === 'APPROVED' ? 'Assignment approved.' : 'Assignment request rejected.');
 } catch (DomainException $error) {
     flash($error->getMessage());
